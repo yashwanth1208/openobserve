@@ -1,0 +1,113 @@
+# Temporary smoke test for the Nautili review key (PR #17498). Delete this branch after the run; never merge it.
+name: tmp nautili smoke
+
+on:
+  push:
+    branches: [tmp/nautili-smoke]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: tmp-nautili-smoke
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ANTHROPIC_REVIEW_API_KEY: ${{ secrets.NAUTILI_REVIEW_API_KEY }}
+      PR_NUMBER: "17498"
+    steps:
+      - name: Check out engine (this branch)
+        uses: actions/checkout@v5
+        with:
+          path: engine
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            scripts/ai-review
+            .claude/skills/ui-architect
+            .claude/skills/eslint-error-handling
+
+      - name: Direct /v1/messages calls (key shape, adaptive thinking, effort, prompt cache)
+        run: bash engine/.github/tmp-nautili-smoke.sh
+
+      - name: Resolve PR head and merge base
+        id: pr
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .head.sha)"
+          base="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$head" --jq .merge_base_commit.sha)"
+          echo "head_sha=$head" >> "$GITHUB_OUTPUT"
+          echo "merge_base=$base" >> "$GITHUB_OUTPUT"
+          echo "PR head $head, merge base $base"
+
+      - name: Check out PR head
+        if: ${{ !cancelled() && steps.pr.outcome == 'success' }}
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.pr.outputs.head_sha }}
+          path: pr
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Fetch merge base
+        if: ${{ !cancelled() && steps.pr.outcome == 'success' }}
+        run: git -C pr fetch --no-tags --depth=1 origin "${{ steps.pr.outputs.merge_base }}"
+
+      - name: Set up Node.js
+        if: ${{ !cancelled() && steps.pr.outcome == 'success' }}
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: engine/scripts/ai-review/package-lock.json
+
+      - name: Install engine dependencies
+        if: ${{ !cancelled() && steps.pr.outcome == 'success' }}
+        working-directory: engine/scripts/ai-review
+        run: npm ci --ignore-scripts
+
+      - name: Install opencode (pinned, checksum verified)
+        if: ${{ !cancelled() && steps.pr.outcome == 'success' }}
+        run: |
+          bash engine/scripts/ai-review/install-opencode.sh "$RUNNER_TEMP/opencode"
+          echo "OPENCODE_BIN=$RUNNER_TEMP/opencode/opencode" >> "$GITHUB_ENV"
+
+      # REVIEW_DRY_RUN writes nothing to GitHub: no comment, label, review or approval; gh may only read PR metadata.
+      - name: opencode dry-run review through Nautili (posts nothing)
+        id: dry
+        if: ${{ !cancelled() && steps.pr.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_DRY_RUN: "true"
+          ENGINE_DIR: ${{ github.workspace }}/engine
+          PR_DIR: ${{ github.workspace }}/pr
+          HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
+          MERGE_BASE_SHA: ${{ steps.pr.outputs.merge_base }}
+          REVIEW_PROVIDER_ID: anthropic-review
+          REVIEW_MODEL_ID: claude-sonnet-5-5
+          REVIEW_API_KEY_ENV: ANTHROPIC_REVIEW_API_KEY
+          REVIEW_MODEL_VARIANT: high
+          REVIEW_COORDINATOR_VARIANT: high
+          REVIEW_OPENCODE_CONFIG: default
+          REVIEW_COLD_PASSES: "1"
+          REVIEW_ARTIFACT_DIR: ${{ runner.temp }}/ai-review-dry-run
+        run: node engine/scripts/ai-review/run-review.mjs
+
+      - name: Dry-run summary
+        if: ${{ !cancelled() && steps.pr.outcome == 'success' }}
+        run: |
+          f="$RUNNER_TEMP/ai-review-dry-run/review-run-summary.json"
+          [ -f "$f" ] || { echo "::error::no run summary written"; exit 1; }
+          jq '{outcome, error: ((.error // "") | tostring | .[0:300]), tier, agents, duration_ms, totals,
+              sessions: [.sessions[] | {agent, pass, attempt, outcome, duration_ms, tokens, error: ((.error // "") | tostring | .[0:300])}]}' "$f"
+          jq -e '(.sessions | length) > 0 and all(.sessions[]; .outcome == "ok")' "$f" > /dev/null \
+            || { echo "::error::no opencode session finished ok through Nautili"; exit 1; }
