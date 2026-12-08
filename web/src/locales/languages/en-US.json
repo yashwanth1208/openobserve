@@ -14137,6 +14137,8 @@
       "level": "Level",
       "lookBackWindow": "Look Back Window",
       "scheduleIntervalFloor": "Check Every must be at least {min}.",
+      "scheduleIntervalMultiple": "Check Every must be a whole multiple of the Detection Resolution ({interval}).",
+      "histogramIntervalOrigin": "Detection Resolution must split time evenly from 2001-01-01, where buckets start. Use a value such as 1m, 5m, 15m or 1h.",
       "lookBackWindowCap": "Look Back Window can be at most {max} at this Detection Resolution: a longer window holds more than 100,000 buckets. Shorten the window or use a longer Detection Resolution.",
       "retrainOnEditNote": "Changing the query, the function or the Detection Resolution retrains this detector. Detection pauses until training ends.",
       "lookBackWindowFloor": "Look Back Window must be at least {min} — Check Every plus one Detection Resolution. A shorter window cannot hold a complete bucket when the first run fires, so that run would skip buckets.",

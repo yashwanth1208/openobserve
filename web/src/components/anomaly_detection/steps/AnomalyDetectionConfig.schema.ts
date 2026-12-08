@@ -101,6 +101,8 @@ const INTERVAL_UNIT_SECONDS: Record<string, number> = { s: 1, m: 60, h: 3600, d:
 const MAX_DETECTION_WINDOW_BUCKETS = 100_000;
 /** The server's MIN_ANOMALY_SCHEDULE_SECONDS; the two rules must reject the same schedules. */
 const MIN_SCHEDULE_SECONDS = 60;
+/** The server's DATE_BIN_ORIGIN_SECS (2001-01-01): histogram() buckets count from it. */
+const DATE_BIN_ORIGIN_SECS = 978_307_200;
 
 /** Seconds for one interval value + unit pair; null when either part is not a positive s/m/h/d interval. */
 export const anomalyIntervalSeconds = (value: number, unit: string): number | null => {
@@ -317,12 +319,36 @@ export const createAnomalyDetectionConfigSchema = (
         value.schedule_interval_value,
         value.schedule_interval_unit,
       );
+      const histogramSecs = anomalyIntervalSeconds(
+        value.histogram_interval_value,
+        value.histogram_interval_unit,
+      );
+      // Same order as the server's validate_interval_pair.
+      if (histogramSecs !== null && DATE_BIN_ORIGIN_SECS % histogramSecs !== 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["histogram_interval_value"],
+          message: t("alerts.anomaly.histogramIntervalOrigin"),
+        });
+      }
       if (scheduleSecs !== null && scheduleSecs < MIN_SCHEDULE_SECONDS) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["schedule_interval_value"],
           message: t("alerts.anomaly.scheduleIntervalFloor", {
             min: formatAnomalySeconds(MIN_SCHEDULE_SECONDS),
+          }),
+        });
+      } else if (
+        scheduleSecs !== null &&
+        histogramSecs !== null &&
+        scheduleSecs % histogramSecs !== 0
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["schedule_interval_value"],
+          message: t("alerts.anomaly.scheduleIntervalMultiple", {
+            interval: formatAnomalySeconds(histogramSecs),
           }),
         });
       }

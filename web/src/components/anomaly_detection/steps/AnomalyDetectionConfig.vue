@@ -1219,8 +1219,17 @@ export default defineComponent({
 
     watch(
       () => [props.config.stream_name, props.config.stream_type],
-      ([streamName]) => {
+      ([streamName], prev) => {
         loadStreamFields();
+        const oldStream = prev?.[0];
+        const sql = form.state.values.custom_sql as string;
+        // The server trusts stream_name over the SQL, so a query left on the old stream scores the wrong data.
+        if (sql && oldStream && streamName && oldStream !== streamName) {
+          form.setFieldValue(
+            "custom_sql",
+            sql.split(`FROM "${oldStream}"`).join(`FROM "${streamName}"`),
+          );
+        }
         // Pre-fill default SQL when switching to custom_sql mode with a selected stream
         if (
           form.state.values.query_mode === "custom_sql" &&

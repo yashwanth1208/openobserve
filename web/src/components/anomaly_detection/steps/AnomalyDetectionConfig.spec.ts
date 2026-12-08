@@ -393,6 +393,40 @@ describe("AnomalyDetectionConfig", () => {
   // custom_sql bare-Monaco bridge — value bridged into the schema via
   // setFieldValue; timestamp-alias ban; submission-gated bare error divs (R3).
   // =========================================================================
+  describe("custom_sql — a stream change follows into the query", () => {
+    const changeStream = async (w: VueWrapper, stream_name: string) => {
+      await w.setProps({ config: { ...(w.props("config") as any), stream_name } });
+      await flushPromises();
+    };
+
+    it("rewrites the default query to read the new stream", async () => {
+      wrapper = mountConfig({ query_mode: "custom_sql", stream_name: "stream_a", custom_sql: "" });
+      await flushPromises();
+      expect(getForm(wrapper).state.values.custom_sql).toContain('FROM "stream_a"');
+
+      await changeStream(wrapper, "stream_b");
+
+      const sql = getForm(wrapper).state.values.custom_sql;
+      expect(sql).toContain('FROM "stream_b"');
+      expect(sql).not.toContain("stream_a");
+    });
+
+    it("keeps an edited query but points its FROM at the new stream", async () => {
+      const edited =
+        "SELECT histogram(_timestamp, '5m') AS time_bucket, max(latency) AS value FROM \"stream_a\" WHERE status >= 500 GROUP BY time_bucket";
+      wrapper = mountConfig({ query_mode: "custom_sql", stream_name: "stream_a", custom_sql: "" });
+      await flushPromises();
+      (wrapper.vm as any).onCustomSqlChange(edited);
+      await nextTick();
+
+      await changeStream(wrapper, "stream_b");
+
+      expect(getForm(wrapper).state.values.custom_sql).toBe(
+        edited.replace('"stream_a"', '"stream_b"'),
+      );
+    });
+  });
+
   describe("custom_sql — bridged value, timestamp-alias ban, R3-gated error divs", () => {
     it("bridges the editor value into the form (onCustomSqlChange → setFieldValue)", async () => {
       wrapper = mountConfig({
@@ -1298,6 +1332,44 @@ describe("AnomalyDetectionConfig", () => {
       wrapper.unmount();
 
       wrapper = await submitted({ ...shape, schedule_interval_value: 60 });
+      expect(fieldError(wrapper, "schedule_interval_value")).toBeUndefined();
+    });
+
+    it("refuses a resolution that does not divide the 2001-01-01 bucket origin", async () => {
+      const shape = {
+        schedule_interval_value: 1,
+        schedule_interval_unit: "h",
+        histogram_interval_unit: "m",
+        detection_window_value: 1,
+        detection_window_unit: "d",
+      };
+      wrapper = await submitted({ ...shape, histogram_interval_value: 7 });
+      expect(fieldError(wrapper, "histogram_interval_value")).toContain("2001-01-01");
+      expect(getForm(wrapper).state.isValid).toBe(false);
+      wrapper.unmount();
+
+      wrapper = await submitted({ ...shape, histogram_interval_value: 5 });
+      expect(fieldError(wrapper, "histogram_interval_value")).toBeUndefined();
+    });
+
+    it("refuses a Check Every that is not a whole multiple of the resolution", async () => {
+      const shape = {
+        schedule_interval_unit: "m",
+        histogram_interval_value: 5,
+        histogram_interval_unit: "m",
+        detection_window_value: 1,
+        detection_window_unit: "d",
+      };
+      wrapper = await submitted({ ...shape, schedule_interval_value: 7 });
+      expect(fieldError(wrapper, "schedule_interval_value")).toContain("5m");
+      expect(getForm(wrapper).state.isValid).toBe(false);
+      wrapper.unmount();
+
+      wrapper = await submitted({ ...shape, schedule_interval_value: 3 });
+      expect(fieldError(wrapper, "schedule_interval_value")).toContain("5m");
+      wrapper.unmount();
+
+      wrapper = await submitted({ ...shape, schedule_interval_value: 10 });
       expect(fieldError(wrapper, "schedule_interval_value")).toBeUndefined();
     });
 
