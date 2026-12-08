@@ -411,6 +411,49 @@ describe("AnomalyDetectionConfig", () => {
       expect(sql).not.toContain("stream_a");
     });
 
+    it("rewrites the query when a Stream Type change cleared the stream in between", async () => {
+      wrapper = mountConfig({ query_mode: "custom_sql", stream_name: "stream_a", custom_sql: "" });
+      await flushPromises();
+      await wrapper.setProps({
+        config: { ...(wrapper.props("config") as any), stream_type: "traces", stream_name: "" },
+      });
+      await flushPromises();
+
+      await changeStream(wrapper, "stream_b");
+
+      const sql = getForm(wrapper).state.values.custom_sql;
+      expect(sql).toContain('FROM "stream_b"');
+      expect(sql).not.toContain("stream_a");
+    });
+
+    it.each([
+      ["lowercase from", 'select 1 from "stream_a" where x = 1'],
+      ["unquoted name", "SELECT 1 FROM stream_a WHERE x = 1"],
+      ["newline after FROM", 'SELECT 1 FROM\n  "stream_a" WHERE x = 1'],
+    ])("points the FROM at the new stream with a %s", async (_case, edited) => {
+      wrapper = mountConfig({ query_mode: "custom_sql", stream_name: "stream_a", custom_sql: "" });
+      await flushPromises();
+      (wrapper.vm as any).onCustomSqlChange(edited);
+      await nextTick();
+
+      await changeStream(wrapper, "stream_b");
+
+      const sql = getForm(wrapper).state.values.custom_sql;
+      expect(sql).toContain('"stream_b"');
+      expect(sql).not.toContain("stream_a");
+    });
+
+    it("leaves a stream whose name only starts with the old one", async () => {
+      wrapper = mountConfig({ query_mode: "custom_sql", stream_name: "stream_a", custom_sql: "" });
+      await flushPromises();
+      (wrapper.vm as any).onCustomSqlChange("SELECT 1 FROM stream_a_archive");
+      await nextTick();
+
+      await changeStream(wrapper, "stream_b");
+
+      expect(getForm(wrapper).state.values.custom_sql).toBe("SELECT 1 FROM stream_a_archive");
+    });
+
     it("keeps an edited query but points its FROM at the new stream", async () => {
       const edited =
         "SELECT histogram(_timestamp, '5m') AS time_bucket, max(latency) AS value FROM \"stream_a\" WHERE status >= 500 GROUP BY time_bucket";

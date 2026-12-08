@@ -1103,6 +1103,14 @@ export default defineComponent({
     ) =>
       `SELECT histogram(_timestamp, '${intervalValue}${intervalUnit}') AS time_bucket, count(*) AS value\nFROM "${streamName}"\nGROUP BY time_bucket\nORDER BY time_bucket`;
 
+    // Points every `FROM <old>` (quoted or not, any case, any spacing) at the new stream.
+    const replaceFromStream = (sql: string, oldStream: string, newStream: string) => {
+      const name = oldStream.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return sql.replace(new RegExp(`\\b(from\\s+)(?:"${name}"|${name}(?![\\w.]))`, "gi"), (m, kw) =>
+        m.slice(kw.length).replace(/"/g, "") === oldStream ? `${kw}"${newStream}"` : m,
+      );
+    };
+
     // Stream fields for filter field selector and detection function field
     const allStreamFields = ref<string[]>([]);
     // Same completion machinery every other SQL editor in the app uses, so this
@@ -1217,19 +1225,18 @@ export default defineComponent({
       }
     };
 
+    // A Stream Type change clears the stream first, so the rewrite needs the last stream that was set.
+    let lastStream = "";
     watch(
       () => [props.config.stream_name, props.config.stream_type],
-      ([streamName], prev) => {
+      ([streamName]) => {
         loadStreamFields();
-        const oldStream = prev?.[0];
         const sql = form.state.values.custom_sql as string;
         // The server trusts stream_name over the SQL, so a query left on the old stream scores the wrong data.
-        if (sql && oldStream && streamName && oldStream !== streamName) {
-          form.setFieldValue(
-            "custom_sql",
-            sql.split(`FROM "${oldStream}"`).join(`FROM "${streamName}"`),
-          );
+        if (sql && lastStream && streamName && lastStream !== streamName) {
+          form.setFieldValue("custom_sql", replaceFromStream(sql, lastStream, streamName as string));
         }
+        if (streamName) lastStream = streamName as string;
         // Pre-fill default SQL when switching to custom_sql mode with a selected stream
         if (
           form.state.values.query_mode === "custom_sql" &&
