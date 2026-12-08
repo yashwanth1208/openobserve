@@ -1106,8 +1106,9 @@ export default defineComponent({
     // Points every `FROM <old>` (quoted or not, any case, any spacing) at the new stream.
     const replaceFromStream = (sql: string, oldStream: string, newStream: string) => {
       const name = oldStream.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      return sql.replace(new RegExp(`\\b(from\\s+)(?:"${name}"|${name}(?![\\w.]))`, "gi"), (m, kw) =>
-        m.slice(kw.length).replace(/"/g, "") === oldStream ? `${kw}"${newStream}"` : m,
+      return sql.replace(
+        new RegExp(`\\b(from\\s+)(?:"${name}"|${name}(?![\\w.]))`, "gi"),
+        (m, kw) => (m.slice(kw.length).replace(/"/g, "") === oldStream ? `${kw}"${newStream}"` : m),
       );
     };
 
@@ -1234,7 +1235,10 @@ export default defineComponent({
         const sql = form.state.values.custom_sql as string;
         // The server trusts stream_name over the SQL, so a query left on the old stream scores the wrong data.
         if (sql && lastStream && streamName && lastStream !== streamName) {
-          form.setFieldValue("custom_sql", replaceFromStream(sql, lastStream, streamName as string));
+          form.setFieldValue(
+            "custom_sql",
+            replaceFromStream(sql, lastStream, streamName as string),
+          );
         }
         if (streamName) lastStream = streamName as string;
         // Pre-fill default SQL when switching to custom_sql mode with a selected stream
