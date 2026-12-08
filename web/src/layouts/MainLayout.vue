@@ -29,6 +29,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       'flex-col',
     ]"
   >
+    <!-- Shown only after a short delay so quick clicks stay calm; moved by transform, as a sliding `left` counts as layout shift. -->
+    <div
+      v-if="navigationSlow"
+      role="progressbar"
+      :aria-label="t('components.skeleton.loading')"
+      class="pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 overflow-hidden"
+      data-test="main-layout-navigation-progress"
+    >
+      <div
+        class="bg-progress-bar-default motion-safe:animate-in motion-safe:slide-in-from-left-full motion-safe:repeat-infinite h-full w-full motion-safe:duration-1000 motion-safe:ease-out"
+      />
+    </div>
     <header
       class="o2-app-header shrink-0"
       :class="store.state.printMode === true || store.state.kioskMode ? 'hidden' : ''"
@@ -83,15 +95,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </header>
 
     <div class="flex min-h-0 flex-1">
-      <ONavbar
+      <NavRouterScope
         v-if="store.state.printMode !== true && !focusMode && !store.state.kioskMode"
-        class="max-md:hidden"
-        :links-list="navLinks"
-        :flat="store.state.solutionMode === 'security'"
-        :loading="!menuReady"
-        :mini-mode="miniMode"
-        @menu-hover="handleMenuHover"
-      />
+        :nav-router="navRouter"
+      >
+        <ONavbar
+          class="max-md:hidden"
+          :links-list="navLinks"
+          :flat="store.state.solutionMode === 'security'"
+          :loading="!menuReady"
+          :mini-mode="miniMode"
+          @menu-hover="handleMenuHover"
+        />
+      </NavRouterScope>
 
       <!-- Not seamless: the scrim gives tap-outside-to-close a target. -->
       <ODrawer
@@ -127,13 +143,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @click="mobileNavOpen = false"
             />
           </div>
-          <ONavbar
-            class="min-h-0 flex-1 overflow-y-auto"
-            :links-list="navLinks"
-            :flat="store.state.solutionMode === 'security'"
-            :visible="true"
-            @menu-hover="handleMenuHover"
-          />
+          <NavRouterScope :nav-router="navRouter">
+            <ONavbar
+              class="min-h-0 flex-1 overflow-y-auto"
+              :links-list="navLinks"
+              :flat="store.state.solutionMode === 'security'"
+              :visible="true"
+              @menu-hover="handleMenuHover"
+            />
+          </NavRouterScope>
         </div>
       </ODrawer>
 
@@ -166,7 +184,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @open="firstDataNotice.open"
                 @dismiss="firstDataNotice.dismiss"
               />
-              <!-- Enter-only fade, skipped on a return; the body's slide lives in OPageLayout so the header stays put. -->
+              <!-- Enter-only fade, skipped on a return. -->
               <FeatureLockBoundary :feature="lockedFeature">
                 <SecurityPageGate v-if="securityGated" />
                 <router-view v-else v-slot="{ Component }">
@@ -182,15 +200,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </router-view>
               </FeatureLockBoundary>
             </div>
+            <!-- Same box and skeleton as a loading page, so the hand-off to the page frame does not jump. -->
             <div
               v-else
               data-test="main-content-pending"
-              class="flex h-full flex-1 flex-col gap-3 overflow-hidden p-4"
+              :class="['o2-content-scroll h-full flex-1 overflow-y-auto', ASSISTANT_INSET_CLASSES]"
             >
-              <span role="status" class="sr-only">{{ t("components.skeleton.loading") }}</span>
-              <OSkeleton type="text" class="h-6 w-48" aria-hidden="true" />
-              <OSkeleton class="h-8 w-full" aria-hidden="true" />
-              <OSkeleton v-for="n in 8" :key="n" class="h-9 w-full" aria-hidden="true" />
+              <RoutePageSkeleton class="h-full" />
             </div>
           </div>
         </main>
@@ -279,11 +295,12 @@ import {
   onBeforeMount,
   provide,
   defineAsyncComponent,
+  type PropType,
 } from "vue";
 import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
 import { pageCardClasses } from "@/layouts/pageCard";
-import { useRoute, useRouter, RouterView } from "vue-router";
+import { useRoute, useRouter, RouterView, routerKey, type Router } from "vue-router";
 import { solutionModeForPath } from "@/utils/security/solutionMode";
 import { useSecurityAccess } from "@/composables/security/useSecurityAccess";
 import config from "../aws-exports";
@@ -318,7 +335,6 @@ import EditorDraftSignOutDialog from "@/components/common/drafts/EditorDraftSign
 import { signOutDraftsToConfirm, signOutThroughLeaveGuards } from "@/utils/drafts/signOutFlow";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
-import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { confirmLeave, releaseLeave } from "@/lib/forms/SaveBar/useLeaveGuard";
 import { switchOrganization, toOrganizationOption } from "@/utils/organizationSwitch";
 import useBreakpoint from "@/composables/useBreakpoint";
@@ -346,6 +362,8 @@ import PasswordExpiryBanner from "@/components/common/PasswordExpiryBanner.vue";
 import LicenseExpiryBanner from "@/enterprise/components/billings/LicenseExpiryBanner.vue";
 import LicenseSearchBanner from "@/enterprise/components/billings/LicenseSearchBanner.vue";
 import useRoutePrefetch from "@/composables/useRoutePrefetch";
+import RoutePageSkeleton from "@/layouts/RoutePageSkeleton.vue";
+import { useNavigationPending } from "@/layouts/useNavigationPending";
 import { toast, dismissAll } from "@/lib/feedback/Toast/useToast";
 import { purgeOrgQueries, queryClient } from "@/composables/query/queryClient";
 import {
@@ -378,6 +396,15 @@ if (config.isCloud == "true") {
   mainLayoutMixin = MainLayoutOpenSourceMixin;
 }
 
+// The rail reads its own router, so the tile of a page still loading lights at once without touching what pages see.
+const NavRouterScope = defineComponent({
+  props: { navRouter: { type: Object as PropType<Router>, required: true } },
+  setup(props, { slots }) {
+    provide(routerKey, props.navRouter);
+    return () => slots.default?.();
+  },
+});
+
 export default defineComponent({
   name: "MainLayout",
   mixins: [mainLayoutMixin],
@@ -406,7 +433,8 @@ export default defineComponent({
     SampleDataProgressDock,
     ODrawer,
     OButton,
-    OSkeleton,
+    RoutePageSkeleton,
+    NavRouterScope,
     FirstDataNotice,
     EditorDraftSignOutDialog,
     FeatureLockBoundary,
@@ -486,12 +514,16 @@ export default defineComponent({
     const { t } = useI18nTyped();
     // Once, here: the mixin calls inject() and onMounted(), which outside setup() warn and do nothing.
     const layoutMixin = mainLayoutMixin.setup();
-    const {
-      enterClass: routeEnterClass,
-      forgetKeptViews,
-      entering: routeEntering,
-    } = useRouteEnterFade(router, KEPT_ALIVE_VIEWS);
-    provide(PAGE_ENTRANCE_KEY, routeEntering);
+    const { enterClass: routeEnterClass, forgetKeptViews } = useRouteEnterFade(
+      router,
+      KEPT_ALIVE_VIEWS,
+    );
+    const { slow: navigationSlow, navRoute } = useNavigationPending(router);
+    const navRouter = new Proxy(router as Router, {
+      get: (target, key) => (key === "currentRoute" ? navRoute : Reflect.get(target, key)),
+    });
+    // The route view's short fade is the only page entrance; a second body slide made each click feel slower.
+    provide(PAGE_ENTRANCE_KEY, () => false);
     const miniMode = ref(false);
     const signOutDraftsOpen = ref(false);
     const signOutDraftCount = ref(0);
@@ -1900,6 +1932,8 @@ export default defineComponent({
 
     useShortcuts([{ id: "timeRangeOpen", handler: openPrimaryTimeRangePicker }]);
     return {
+      navigationSlow,
+      navRouter,
       commandPaletteOpen,
       signOutDraftsOpen,
       signOutDraftCount,
