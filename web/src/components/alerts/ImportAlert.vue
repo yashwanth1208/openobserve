@@ -446,7 +446,7 @@ export default defineComponent({
         props.folderId ||
         router.currentRoute.value.query?.folder ||
         router.currentRoute.value.query?.folderId;
-      getActiveFolderAlerts(activeFolderId.value as string);
+      getActiveFolderAlerts(selectedFolderId.value);
     });
 
     const importJson = async ({ jsonStr: jsonString }: any) => {
@@ -617,6 +617,12 @@ export default defineComponent({
       if (!input.name || typeof input.name !== "string" || input.name.trim() === "") {
         alertErrors.push({
           message: t("alerts.import.nameRequired", { index }),
+          field: "alert_name",
+        });
+      } else if (activeFolderAlerts.value?.includes(input.name)) {
+        // The server matches by id only, so a taken name would silently create a second alert.
+        alertErrors.push({
+          message: t("alerts.import.nameExists", { index, name: input.name }),
           field: "alert_name",
         });
       }
@@ -1019,7 +1025,8 @@ export default defineComponent({
         });
         // Emit update after each successful creation
         emit("update:alerts", store, selectedFolderId.value);
-        getActiveFolderAlerts(selectedFolderId.value);
+        // Local, so a later entry of the same file with this name is caught before the refetch lands.
+        activeFolderAlerts.value = [...(activeFolderAlerts.value ?? []), input.name];
         return true;
       } catch (error: any) {
         // Failure
@@ -1104,25 +1111,25 @@ export default defineComponent({
       getActiveFolderAlerts(selectedFolderId.value);
     };
 
+    // ponytail: refetched each time for the duplicate-name check; sees the first 1000 names only.
     const getActiveFolderAlerts = async (folderId: string) => {
-      if (!store.state.organizationData.allAlertsListByNames[folderId]) {
-        const response: any = await alertsService.listByFolderId(
-          1,
-          1000,
-          "name",
-          false,
-          "",
-          store.state.selectedOrganization.identifier,
-          folderId,
-          "",
-        );
+      const response: any = await alertsService.listByFolderId(
+        1,
+        1000,
+        "name",
+        false,
+        "",
+        store.state.selectedOrganization.identifier,
+        folderId,
+        "",
+      );
 
-        store.dispatch("setAllAlertsListByNames", {
-          ...store.state.organizationData.allAlertsListByNames,
-          [folderId]: response.data.list.map((alert: any) => alert.name),
-        });
-      }
-      activeFolderAlerts.value = store.state.organizationData.allAlertsListByNames[folderId];
+      const names = response.data.list.map((alert: any) => alert.name);
+      store.dispatch("setAllAlertsListByNames", {
+        ...store.state.organizationData.allAlertsListByNames,
+        [folderId]: names,
+      });
+      activeFolderAlerts.value = names;
     };
 
     // Additional helper functions for testing
