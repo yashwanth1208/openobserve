@@ -1162,16 +1162,6 @@ fn around_multi_sqls(
     Ok(sqls)
 }
 
-/// Applies the URL cache flags to every sub-query, as `_search_stream` does for its one query.
-fn set_cache_flags(queries: &mut [search::Request], query: &HashMap<String, String>) {
-    let clear_cache = get_clear_cache_from_request(query);
-    let use_cache = get_use_cache_from_request(query) && !clear_cache;
-    for req in queries {
-        req.use_cache = use_cache;
-        req.clear_cache = clear_cache;
-    }
-}
-
 /// SearchStreamMulti HTTP2 streaming endpoint
 #[utoipa::path(
     post,
@@ -1411,10 +1401,14 @@ pub async fn search_multi_stream(
         }
     }
 
-    set_cache_flags(&mut queries, &query);
+    let clear_cache = get_clear_cache_from_request(&query);
+    let use_cache = get_use_cache_from_request(&query) && !clear_cache;
 
     // Before making any requests, first check the sql expressions can be decoded correctly
     for req in queries.iter_mut() {
+        req.use_cache = use_cache;
+        req.clear_cache = clear_cache;
+
         // VRL propagation:
         // - needs_post_vrl=true (ResultArray + per_query_response): clear query_fn from individual
         //   requests — VRL will be applied on the combined 2D array after all queries complete.
@@ -1686,7 +1680,7 @@ mod tests {
     use openobserve_api_common::extractors::Headers;
     use openobserve_core::auth::UserEmail;
 
-    use super::{around_multi, parse_simple_multi_stream_request, set_cache_flags};
+    use super::{around_multi, parse_simple_multi_stream_request};
 
     #[test]
     fn test_parse_simple_multi_stream_request_use_index() {
@@ -1702,35 +1696,6 @@ mod tests {
         );
         let req = parse_simple_multi_stream_request(body(r#","use_index":false"#).as_bytes());
         assert!(!req.unwrap().use_index);
-    }
-
-    #[test]
-    fn set_cache_flags_applies_url_flags_to_every_query() {
-        let body = r#"{"query":{"sql":["SELECT * FROM a","SELECT * FROM b"],"start_time":0,"end_time":1}}"#;
-        let mut queries = parse_simple_multi_stream_request(body.as_bytes())
-            .unwrap()
-            .to_query_req();
-        for req in queries.iter_mut() {
-            req.use_cache = false;
-        }
-        let flags = |queries: &[config::meta::search::Request]| {
-            queries
-                .iter()
-                .map(|req| (req.use_cache, req.clear_cache))
-                .collect::<Vec<_>>()
-        };
-
-        set_cache_flags(&mut queries, &HashMap::new());
-        let default = config::meta::search::default_use_cache();
-        assert_eq!(flags(&queries), vec![(default, false); 2]);
-
-        let opt_out = HashMap::from([("use_cache".to_string(), "false".to_string())]);
-        set_cache_flags(&mut queries, &opt_out);
-        assert_eq!(flags(&queries), vec![(false, false); 2]);
-
-        let refresh = HashMap::from([("clear_cache".to_string(), "true".to_string())]);
-        set_cache_flags(&mut queries, &refresh);
-        assert_eq!(flags(&queries), vec![(false, true); 2]);
     }
 
     const DIGEST_SQL: &str = r#"SELECT * FROM "default" WHERE x IN (SELECT alert_id FROM "_o2_alert_calibration_digests")"#;
