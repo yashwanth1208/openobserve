@@ -118,7 +118,7 @@ pub async fn search(
         user_id.as_deref(),
         &mut req,
     )
-    .await;
+    .await?;
 
     // check the original query function first
     let mut query_fn = req

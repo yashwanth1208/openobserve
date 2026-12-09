@@ -169,8 +169,22 @@ pub async fn process_search_stream_request(
     } else {
         query_fn
     };
-    crate::raw_streams::resolve_request(&trace_id, &org_id, stream_type, Some(&user_id), &mut req)
-        .await;
+    if let Err(e) = crate::raw_streams::resolve_request(
+        &trace_id,
+        &org_id,
+        stream_type,
+        Some(&user_id),
+        &mut req,
+    )
+    .await
+    {
+        if sender.send(Err(e)).await.is_err() {
+            log::warn!(
+                "[HTTP2_STREAM trace_id {trace_id}] Sender is closed, stop sending message to client",
+            );
+        }
+        return;
+    }
 
     // 0 is unlimited: a background job reads its whole window, and an HTTP caller clamped it.
     let max_query_range = if skip_max_query_range {
