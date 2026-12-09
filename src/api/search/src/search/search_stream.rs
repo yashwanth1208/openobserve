@@ -39,6 +39,8 @@ use hashbrown::HashMap;
 use log;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
+#[cfg(feature = "enterprise")]
+use openobserve_core::authz::unavailable::{SITE_PERMISSION_CHECK, unavailable_response};
 use search::utils::is_permissable_function_error;
 use search_service::streaming::process_search_stream_request;
 use tokio::sync::mpsc;
@@ -352,7 +354,12 @@ pub async fn search_http2_stream(
 
     #[cfg(feature = "enterprise")]
     if req.clear_cache
-        && !super::can_clear_cache(&org_id, &user_id, stream_type, &stream_names).await
+        && !match super::can_clear_cache(&org_id, &user_id, stream_type, &stream_names).await {
+            Ok(allowed) => allowed,
+            Err(outage) => {
+                return unavailable_response(SITE_PERMISSION_CHECK, outage);
+            }
+        }
     {
         // Add audit before closing
         report_to_audit(
@@ -439,7 +446,7 @@ pub async fn search_http2_stream(
         &trace_id,
     )
     .await
-        && !crate::search::security_scope_admits(
+        && !match crate::search::security_scope_admits(
             &req.query.sql,
             &org_id,
             &user_id,
@@ -448,44 +455,52 @@ pub async fn search_http2_stream(
             &query,
         )
         .await
+        {
+            Ok(admitted) => admitted,
+            Err(outage) => return outage,
+        }
     {
-        report_to_audit(
-            user_id,
-            org_id.clone(),
-            trace_id,
-            res.status().into(),
-            Some("Unauthorized Access".to_string()),
-            "POST".to_string(),
-            format!("/api/{}/_search_stream", org_id),
-            query
-                .iter()
-                .map(|(k, v)| format!("{}={}", k, v))
-                .collect::<Vec<_>>()
-                .join("&"),
-            body_bytes,
-        )
-        .await;
+        if !crate::search::is_authz_outage(&res) {
+            report_to_audit(
+                user_id,
+                org_id.clone(),
+                trace_id,
+                res.status().into(),
+                Some("Unauthorized Access".to_string()),
+                "POST".to_string(),
+                format!("/api/{}/_search_stream", org_id),
+                query
+                    .iter()
+                    .map(|(k, v)| format!("{}={}", k, v))
+                    .collect::<Vec<_>>()
+                    .join("&"),
+                body_bytes,
+            )
+            .await;
+        }
         return res;
     }
 
     #[cfg(feature = "enterprise")]
     if let Some(res) = check_cipher_key_permissions(&org_id, &user_id, &req.query.sql).await {
-        report_to_audit(
-            user_id,
-            org_id.clone(),
-            trace_id,
-            res.status().into(),
-            Some("Unauthorized Access to key".to_string()),
-            "POST".to_string(),
-            format!("/api/{}/_search_stream", org_id),
-            query
-                .iter()
-                .map(|(k, v)| format!("{}={}", k, v))
-                .collect::<Vec<_>>()
-                .join("&"),
-            body_bytes,
-        )
-        .await;
+        if !crate::search::is_authz_outage(&res) {
+            report_to_audit(
+                user_id,
+                org_id.clone(),
+                trace_id,
+                res.status().into(),
+                Some("Unauthorized Access to key".to_string()),
+                "POST".to_string(),
+                format!("/api/{}/_search_stream", org_id),
+                query
+                    .iter()
+                    .map(|(k, v)| format!("{}={}", k, v))
+                    .collect::<Vec<_>>()
+                    .join("&"),
+                body_bytes,
+            )
+            .await;
+        }
         return res;
     }
 
@@ -497,22 +512,24 @@ pub async fn search_http2_stream(
     )
     .await
     {
-        report_to_audit(
-            user_id,
-            org_id.clone(),
-            trace_id,
-            res.status().into(),
-            Some("Unauthorized Access".to_string()),
-            "POST".to_string(),
-            format!("/api/{}/_search_stream", org_id),
-            query
-                .iter()
-                .map(|(k, v)| format!("{}={}", k, v))
-                .collect::<Vec<_>>()
-                .join("&"),
-            body_bytes,
-        )
-        .await;
+        if !crate::search::is_authz_outage(&res) {
+            report_to_audit(
+                user_id,
+                org_id.clone(),
+                trace_id,
+                res.status().into(),
+                Some("Unauthorized Access".to_string()),
+                "POST".to_string(),
+                format!("/api/{}/_search_stream", org_id),
+                query
+                    .iter()
+                    .map(|(k, v)| format!("{}={}", k, v))
+                    .collect::<Vec<_>>()
+                    .join("&"),
+                body_bytes,
+            )
+            .await;
+        }
         return res;
     }
 
@@ -845,22 +862,24 @@ pub async fn values_http2_stream(
     // The generated SQL embeds the caller's WHERE, so a subquery can name the digest too.
     if let Some(res) = crate::search::digest_query_refusal(&req.query.sql, stream_type, &trace_id) {
         #[cfg(feature = "enterprise")]
-        report_to_audit(
-            user_id,
-            org_id.clone(),
-            trace_id,
-            res.status().into(),
-            Some("Unauthorized Access".to_string()),
-            "POST".to_string(),
-            format!("/api/{}/_values_stream", org_id),
-            query
-                .iter()
-                .map(|(k, v)| format!("{}={}", k, v))
-                .collect::<Vec<_>>()
-                .join("&"),
-            body_bytes.clone(),
-        )
-        .await;
+        if !crate::search::is_authz_outage(&res) {
+            report_to_audit(
+                user_id,
+                org_id.clone(),
+                trace_id,
+                res.status().into(),
+                Some("Unauthorized Access".to_string()),
+                "POST".to_string(),
+                format!("/api/{}/_values_stream", org_id),
+                query
+                    .iter()
+                    .map(|(k, v)| format!("{}={}", k, v))
+                    .collect::<Vec<_>>()
+                    .join("&"),
+                body_bytes.clone(),
+            )
+            .await;
+        }
         return res;
     }
 
@@ -879,22 +898,24 @@ pub async fn values_http2_stream(
             // Add audit before closing
             #[cfg(feature = "enterprise")]
             {
-                report_to_audit(
-                    user_id,
-                    org_id.clone(),
-                    trace_id,
-                    res.status().into(),
-                    Some("Unauthorized Access".to_string()),
-                    "POST".to_string(),
-                    format!("/api/{}/_values_stream", org_id),
-                    query
-                        .iter()
-                        .map(|(k, v)| format!("{}={}", k, v))
-                        .collect::<Vec<_>>()
-                        .join("&"),
-                    body_bytes.clone(),
-                )
-                .await;
+                if !crate::search::is_authz_outage(&res) {
+                    report_to_audit(
+                        user_id,
+                        org_id.clone(),
+                        trace_id,
+                        res.status().into(),
+                        Some("Unauthorized Access".to_string()),
+                        "POST".to_string(),
+                        format!("/api/{}/_values_stream", org_id),
+                        query
+                            .iter()
+                            .map(|(k, v)| format!("{}={}", k, v))
+                            .collect::<Vec<_>>()
+                            .join("&"),
+                        body_bytes.clone(),
+                    )
+                    .await;
+                }
             }
             return res;
         }
@@ -903,22 +924,24 @@ pub async fn values_http2_stream(
     // the generated SQL embeds the caller's WHERE, so cipher keys it names need the same check
     #[cfg(feature = "enterprise")]
     if let Some(res) = check_cipher_key_permissions(&org_id, &user_id, &req.query.sql).await {
-        report_to_audit(
-            user_id,
-            org_id.clone(),
-            trace_id,
-            res.status().into(),
-            Some("Unauthorized Access to key".to_string()),
-            "POST".to_string(),
-            format!("/api/{}/_values_stream", org_id),
-            query
-                .iter()
-                .map(|(k, v)| format!("{}={}", k, v))
-                .collect::<Vec<_>>()
-                .join("&"),
-            body_bytes.clone(),
-        )
-        .await;
+        if !crate::search::is_authz_outage(&res) {
+            report_to_audit(
+                user_id,
+                org_id.clone(),
+                trace_id,
+                res.status().into(),
+                Some("Unauthorized Access to key".to_string()),
+                "POST".to_string(),
+                format!("/api/{}/_values_stream", org_id),
+                query
+                    .iter()
+                    .map(|(k, v)| format!("{}={}", k, v))
+                    .collect::<Vec<_>>()
+                    .join("&"),
+                body_bytes.clone(),
+            )
+            .await;
+        }
         return res;
     }
     #[cfg(feature = "enterprise")]
@@ -929,22 +952,24 @@ pub async fn values_http2_stream(
     )
     .await
     {
-        report_to_audit(
-            user_id,
-            org_id.clone(),
-            trace_id,
-            res.status().into(),
-            Some("Unauthorized Access".to_string()),
-            "POST".to_string(),
-            format!("/api/{}/_values_stream", org_id),
-            query
-                .iter()
-                .map(|(k, v)| format!("{}={}", k, v))
-                .collect::<Vec<_>>()
-                .join("&"),
-            body_bytes.clone(),
-        )
-        .await;
+        if !crate::search::is_authz_outage(&res) {
+            report_to_audit(
+                user_id,
+                org_id.clone(),
+                trace_id,
+                res.status().into(),
+                Some("Unauthorized Access".to_string()),
+                "POST".to_string(),
+                format!("/api/{}/_values_stream", org_id),
+                query
+                    .iter()
+                    .map(|(k, v)| format!("{}={}", k, v))
+                    .collect::<Vec<_>>()
+                    .join("&"),
+                body_bytes.clone(),
+            )
+            .await;
+        }
         return res;
     }
 

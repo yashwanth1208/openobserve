@@ -26,7 +26,7 @@ use axum::{
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
-use openobserve_core::auth::check_permissions;
+use openobserve_core::{auth::try_check_permissions, authz::unavailable::require_permission};
 
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
@@ -85,20 +85,22 @@ pub async fn get_dimension_analytics(
 
     #[cfg(feature = "enterprise")]
     {
-        if !check_permissions(
-            &org_id,
-            &org_id,
-            &user_email.user_id,
-            "service_streams",
-            "GET",
-            None,
-            true,
-            false,
-            false,
-        )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+        if let Err(res) = require_permission(
+            try_check_permissions(
+                &org_id,
+                &org_id,
+                &user_email.user_id,
+                "service_streams",
+                "GET",
+                None,
+                true,
+                false,
+                false,
+            )
+            .await,
+            "Unauthorized Access",
+        ) {
+            return res;
         }
         let semantic_groups = db::system_settings::get_semantic_field_groups(&org_id).await;
         match o2_enterprise::enterprise::service_streams::storage::ServiceStorage::calculate_dimension_analytics(&org_id, semantic_groups)
@@ -154,20 +156,22 @@ pub async fn list_services(
     {
         use tracing::Instrument;
 
-        if !check_permissions(
-            &org_id,
-            &org_id,
-            &user_email.user_id,
-            "service_streams",
-            "GET",
-            None,
-            true,
-            false,
-            false,
-        )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+        if let Err(res) = require_permission(
+            try_check_permissions(
+                &org_id,
+                &org_id,
+                &user_email.user_id,
+                "service_streams",
+                "GET",
+                None,
+                true,
+                false,
+                false,
+            )
+            .await,
+            "Unauthorized Access",
+        ) {
+            return res;
         }
         let load = tracing::info_span!("db.load");
         let records = match infra::table::service_streams::list(&org_id)
@@ -312,20 +316,22 @@ pub async fn correlate_streams(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !check_permissions(
-            &org_id,
-            &org_id,
-            &user_email.user_id,
-            "service_streams",
-            "GET",
-            None,
-            true,
-            false,
-            false,
-        )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+        if let Err(res) = require_permission(
+            try_check_permissions(
+                &org_id,
+                &org_id,
+                &user_email.user_id,
+                "service_streams",
+                "GET",
+                None,
+                true,
+                false,
+                false,
+            )
+            .await,
+            "Unauthorized Access",
+        ) {
+            return res;
         }
         let cap = o2_enterprise::enterprise::common::config::get_config()
             .service_streams
@@ -508,20 +514,22 @@ pub async fn get_identity_config(
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &org_id,
-        &org_id,
-        &user_email.user_id,
-        "service_streams",
-        "GET",
-        None,
-        true,
-        false,
-        false,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    if let Err(res) = require_permission(
+        try_check_permissions(
+            &org_id,
+            &org_id,
+            &user_email.user_id,
+            "service_streams",
+            "GET",
+            None,
+            true,
+            false,
+            false,
+        )
+        .await,
+        "Unauthorized Access",
+    ) {
+        return res;
     }
 
     #[cfg(not(feature = "enterprise"))]
@@ -559,20 +567,22 @@ pub async fn save_identity_config(
     use config::meta::system_settings::{SettingScope, SystemSetting};
 
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &org_id,
-        &org_id,
-        &user_email.user_id,
-        "service_streams",
-        "PUT",
-        None,
-        true,
-        false,
-        false,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    if let Err(res) = require_permission(
+        try_check_permissions(
+            &org_id,
+            &org_id,
+            &user_email.user_id,
+            "service_streams",
+            "PUT",
+            None,
+            true,
+            false,
+            false,
+        )
+        .await,
+        "Unauthorized Access",
+    ) {
+        return res;
     }
 
     if let Err(e) = body.validate() {
@@ -718,20 +728,22 @@ pub async fn reset_services(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !check_permissions(
-            &org_id,
-            &org_id,
-            &user_email.user_id,
-            "service_streams",
-            "DELETE",
-            None,
-            true,
-            false,
-            false,
-        )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+        if let Err(res) = require_permission(
+            try_check_permissions(
+                &org_id,
+                &org_id,
+                &user_email.user_id,
+                "service_streams",
+                "DELETE",
+                None,
+                true,
+                false,
+                false,
+            )
+            .await,
+            "Unauthorized Access",
+        ) {
+            return res;
         }
         // Go through the enterprise storage layer so the local cache is cleared and the
         // reset is replicated to the super-cluster.

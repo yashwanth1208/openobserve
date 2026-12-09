@@ -227,7 +227,7 @@ pub async fn get_search_profile(
                     }
                 };
 
-                if !openobserve_core::authz::check_permissions(
+                let answer = openobserve_core::authz::try_check_permissions(
                     &user_id,
                     AuthExtractor {
                         auth: "".to_string(),
@@ -250,11 +250,12 @@ pub async fn get_search_profile(
                     user.role,
                     user.is_external,
                 )
-                .await
-                {
-                    return common::meta::http::HttpResponse::forbidden(
-                        "Unauthorized Access to key",
-                    );
+                .await;
+                if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+                    answer,
+                    "Unauthorized Access to key",
+                ) {
+                    return res;
                 }
                 // Check permissions on key ends
             }

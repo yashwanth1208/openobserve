@@ -1381,22 +1381,24 @@ pub async fn search_multi_stream(
             )
             .collect::<Vec<_>>();
         if let Some(res) = super::check_query_fn_permissions(&org_id, &user_id, &query_fns).await {
-            report_to_audit(
-                user_id.clone(),
-                org_id.clone(),
-                trace_id.clone(),
-                res.status().into(),
-                Some("Unauthorized Access".to_string()),
-                "POST".to_string(),
-                format!("/api/{}/_search_multi_stream", org_id),
-                query
-                    .iter()
-                    .map(|(k, v)| format!("{}={}", k, v))
-                    .collect::<Vec<_>>()
-                    .join("&"),
-                body_bytes.clone(),
-            )
-            .await;
+            if !crate::search::is_authz_outage(&res) {
+                report_to_audit(
+                    user_id.clone(),
+                    org_id.clone(),
+                    trace_id.clone(),
+                    res.status().into(),
+                    Some("Unauthorized Access".to_string()),
+                    "POST".to_string(),
+                    format!("/api/{}/_search_multi_stream", org_id),
+                    query
+                        .iter()
+                        .map(|(k, v)| format!("{}={}", k, v))
+                        .collect::<Vec<_>>()
+                        .join("&"),
+                    body_bytes.clone(),
+                )
+                .await;
+            }
             return res;
         }
     }
@@ -1479,22 +1481,24 @@ pub async fn search_multi_stream(
             } else {
                 "Failed to parse SQL"
             };
-            report_to_audit(
-                user_id.clone(),
-                org_id.clone(),
-                trace_id.clone(),
-                res.status().into(),
-                Some(reason.to_string()),
-                "POST".to_string(),
-                format!("/api/{}/_search_multi_stream", org_id),
-                query
-                    .iter()
-                    .map(|(k, v)| format!("{}={}", k, v))
-                    .collect::<Vec<_>>()
-                    .join("&"),
-                body_bytes.clone(),
-            )
-            .await;
+            if !crate::search::is_authz_outage(&res) {
+                report_to_audit(
+                    user_id.clone(),
+                    org_id.clone(),
+                    trace_id.clone(),
+                    res.status().into(),
+                    Some(reason.to_string()),
+                    "POST".to_string(),
+                    format!("/api/{}/_search_multi_stream", org_id),
+                    query
+                        .iter()
+                        .map(|(k, v)| format!("{}={}", k, v))
+                        .collect::<Vec<_>>()
+                        .join("&"),
+                    body_bytes.clone(),
+                )
+                .await;
+            }
             return res;
         }
     }
@@ -1506,22 +1510,24 @@ pub async fn search_multi_stream(
             .map(|req| req.query.sql.as_str())
             .collect::<Vec<_>>();
         if let Some(res) = check_cipher_key_permissions_multi(&org_id, &user_id, &sqls).await {
-            report_to_audit(
-                user_id.clone(),
-                org_id.clone(),
-                trace_id.clone(),
-                res.status().into(),
-                Some("Unauthorized Access to key".to_string()),
-                "POST".to_string(),
-                format!("/api/{}/_search_multi_stream", org_id),
-                query
-                    .iter()
-                    .map(|(k, v)| format!("{}={}", k, v))
-                    .collect::<Vec<_>>()
-                    .join("&"),
-                body_bytes.clone(),
-            )
-            .await;
+            if !crate::search::is_authz_outage(&res) {
+                report_to_audit(
+                    user_id.clone(),
+                    org_id.clone(),
+                    trace_id.clone(),
+                    res.status().into(),
+                    Some("Unauthorized Access to key".to_string()),
+                    "POST".to_string(),
+                    format!("/api/{}/_search_multi_stream", org_id),
+                    query
+                        .iter()
+                        .map(|(k, v)| format!("{}={}", k, v))
+                        .collect::<Vec<_>>()
+                        .join("&"),
+                    body_bytes.clone(),
+                )
+                .await;
+            }
             return res;
         }
     }

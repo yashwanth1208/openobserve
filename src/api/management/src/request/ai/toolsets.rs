@@ -57,7 +57,8 @@ use o2_enterprise::enterprise::{
 };
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
-    auth::{UserEmail, check_permissions, is_ofga_object_visible},
+    auth::{UserEmail, is_ofga_object_visible, try_check_permissions},
+    authz::unavailable::{AuthzUnavailable, SITE_PERMISSION_CHECK, unavailable_response},
     autoresolve::approve::{APPROVE_OBJECT_TYPE, permitted_connections, rbac_on},
 };
 use serde::{Deserialize, Serialize};
@@ -674,9 +675,19 @@ pub async fn get(
         Ok(Some(t)) => {
             let mut toolsets = [ToolsetResponse::from_toolset(t)];
             flag_renames(&org_id, &mut toolsets).await;
-            let writer = toolsets[0].kind == ToolsetKind::Mcp
-                && may_update_every_toolset(&org_id, &user_email.user_id).await;
-            hide_mcp_urls(&org_id, &user_email.user_id, &mut toolsets, writer).await;
+            let writer = if toolsets[0].kind == ToolsetKind::Mcp {
+                match may_update_every_toolset(&org_id, &user_email.user_id).await {
+                    Ok(writer) => writer,
+                    Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+                }
+            } else {
+                false
+            };
+            if let Err(err) =
+                hide_mcp_urls(&org_id, &user_email.user_id, &mut toolsets, writer).await
+            {
+                return unavailable_response(SITE_PERMISSION_CHECK, err);
+            }
             let [toolset] = toolsets;
             Json(toolset).into_response()
         }
@@ -740,9 +751,12 @@ pub async fn list(
     };
     let permitted = match permitted_connections(&org_id, &user_email.user_id, permission).await {
         Ok(permitted) => permitted,
-        Err(e) => return MetaHttpResponse::forbidden(e),
+        Err(e) => return openobserve_core::authz::unavailable::list_error_response(&e),
     };
-    let writer = may_update_every_toolset(&org_id, &user_email.user_id).await;
+    let writer = match may_update_every_toolset(&org_id, &user_email.user_id).await {
+        Ok(writer) => writer,
+        Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+    };
     let filter = infra::table::org_ai_toolsets::ListFilter {
         name: params.name,
         kind: params.kind,
@@ -759,7 +773,11 @@ pub async fn list(
                 can_create: !rbac_on() || writer,
             };
             flag_renames(&org_id, &mut res.toolsets).await;
-            hide_mcp_urls(&org_id, &user_email.user_id, &mut res.toolsets, writer).await;
+            if let Err(err) =
+                hide_mcp_urls(&org_id, &user_email.user_id, &mut res.toolsets, writer).await
+            {
+                return unavailable_response(SITE_PERMISSION_CHECK, err);
+            }
             Json(res).into_response()
         }
         Err(e) => MetaHttpResponse::internal_error(e),
@@ -1784,8 +1802,8 @@ fn permitted_page(
 }
 
 /// Whether the caller holds Update on every toolset of the org, as creating one requires.
-async fn may_update_every_toolset(org_id: &str, user_id: &str) -> bool {
-    check_permissions(
+async fn may_update_every_toolset(org_id: &str, user_id: &str) -> Result<bool, AuthzUnavailable> {
+    try_check_permissions(
         org_id,
         org_id,
         user_id,
@@ -1805,9 +1823,9 @@ async fn hide_mcp_urls(
     user_id: &str,
     toolsets: &mut [ToolsetResponse],
     updates_every_toolset: bool,
-) {
+) -> Result<(), AuthzUnavailable> {
     if updates_every_toolset || !toolsets.iter().any(|t| t.kind == ToolsetKind::Mcp) {
-        return;
+        return Ok(());
     }
     let mcp: Vec<&mut ToolsetResponse> = toolsets
         .iter_mut()
@@ -1815,7 +1833,7 @@ async fn hide_mcp_urls(
         .collect();
     // An Update grant on one toolset alone lets its holder edit it, and a save sends the URL.
     let may_edit = futures::future::join_all(mcp.iter().map(|toolset| {
-        check_permissions(
+        try_check_permissions(
             &toolset.id,
             org_id,
             user_id,
@@ -1829,11 +1847,12 @@ async fn hide_mcp_urls(
     }))
     .await;
     for (toolset, may_edit) in mcp.into_iter().zip(may_edit) {
-        if may_edit {
+        if may_edit? {
             continue;
         }
         hide_mcp_url(toolset);
     }
+    Ok(())
 }
 
 #[cfg(test)]
